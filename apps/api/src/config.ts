@@ -6,10 +6,12 @@ const optional = z
   .transform((v) => (v && v.trim() !== '' ? v.trim() : undefined));
 
 const envSchema = z.object({
-  DATABASE_URL: z.string().min(1),
-  /** Domínio público (o projeto "web" na Vercel). A API responde no mesmo domínio via rewrites. */
-  APP_URL: z.url(),
-  BETTER_AUTH_SECRET: z.string().min(32, 'BETTER_AUTH_SECRET precisa de pelo menos 32 caracteres'),
+  /** A integração da Neon na Vercel cria DATABASE_URL (e POSTGRES_URL, aceita como alternativa). */
+  DATABASE_URL: z.string().min(1, 'Defina DATABASE_URL'),
+  /** Endereço público do site. Na Vercel, sai sozinho do domínio de produção do projeto. */
+  APP_URL: z.url('Defina APP_URL'),
+  /** Opcional: sem ela, o app gera uma chave e guarda no banco (tabela app_secrets). */
+  BETTER_AUTH_SECRET: optional.pipe(z.string().min(32, 'BETTER_AUTH_SECRET precisa de pelo menos 32 caracteres').optional()),
   RESEND_API_KEY: optional,
   EMAIL_FROM: z.string().default('12 for 12 <no-reply@localhost>'),
   TWITCH_CLIENT_ID: optional,
@@ -23,6 +25,9 @@ const envSchema = z.object({
   R2_SECRET_ACCESS_KEY: optional,
   R2_BUCKET: optional,
   R2_PUBLIC_BASE_URL: optional,
+  /** Vercel Blob: a Vercel injeta uma destas ao ligar a loja ao projeto. */
+  BLOB_READ_WRITE_TOKEN: optional,
+  BLOB_STORE_ID: optional,
   RATE_LIMIT_ENABLED: z
     .enum(['true', 'false'])
     .default('true')
@@ -32,7 +37,12 @@ const envSchema = z.object({
 export type AppConfig = z.infer<typeof envSchema>;
 
 export function loadConfig(env: Record<string, string | undefined>): AppConfig {
-  const parsed = envSchema.safeParse(env);
+  const productionHost = env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  const parsed = envSchema.safeParse({
+    ...env,
+    DATABASE_URL: env.DATABASE_URL?.trim() || env.POSTGRES_URL?.trim() || undefined,
+    APP_URL: env.APP_URL?.trim() || (productionHost ? `https://${productionHost}` : undefined),
+  });
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Variáveis de ambiente inválidas: ${issues}`);

@@ -15,6 +15,13 @@
       "when": 1797610243831,
       "tag": "0001_seed_platforms",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797612781815,
+      "tag": "0002_app_secrets",
+      "breakpoints": true
     }
   ]
 }

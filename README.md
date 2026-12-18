@@ -9,16 +9,16 @@ A especificação completa (decisões, modelo de dados, matriz de permissões e 
 | Parte | Estado |
 | --- | --- |
 | `packages/shared` | Pronto: `normalizeTitle`, schemas Zod da API, códigos de erro, URLs de capa |
-| `packages/db` | Pronto: schema Drizzle, migration inicial e seed de plataformas |
-| `apps/api` | Pronto: regras de negócio, rotas Hono, Better Auth, integrações (IGDB, SteamGridDB, R2, OpenAI, Resend) |
+| `packages/db` | Pronto: schema Drizzle, migrations (inicial, seed de plataformas, segredos do app) |
+| `apps/api` | Pronto: regras de negócio, rotas Hono, Better Auth, integrações (IGDB, SteamGridDB, Vercel Blob ou R2, OpenAI, Resend) |
 | `apps/web` | Pronto: SPA React + Vite com conta, painéis, recomendação com upload e recorte, progresso, conversa e reordenação |
 
 ## Estrutura
 
 ```text
-apps/api            API Hono (src/index.ts é a entrada da Vercel)
+apps/api            API Hono (src/vercel.ts é a entrada da função na Vercel)
   src/domain        regras de negócio, sem dependência de HTTP
-  src/integrations  IGDB, SteamGridDB, R2, moderação, e-mail, sharp
+  src/integrations  IGDB, SteamGridDB, Vercel Blob, R2, moderação, e-mail, sharp
   src/dev           substitutos locais usados só pelo dev-server
   test/             testes de domínio e ponta a ponta com PGlite
 apps/web            SPA React + Vite
@@ -27,6 +27,7 @@ apps/web            SPA React + Vite
   src/routes        páginas (TanStack Router, rotas em src/router.tsx)
 packages/db         schema Drizzle, migrations e conexão com o Neon
 packages/shared     schemas Zod, normalizeTitle e códigos de erro
+scripts/            build da Vercel (Build Output API)
 ```
 
 O front chama a API pelo cliente `hc` do Hono, tipado direto das rotas (`@12for12/api/app-type`), sem gerar código.
@@ -63,24 +64,49 @@ pnpm typecheck   # tsc em todos os pacotes
 
 ## Deploy na Vercel
 
-São dois projetos apontando para este repositório.
+É **um projeto só**, com a raiz do repositório como Root Directory. O `vercel.json` manda a Vercel rodar `scripts/vercel-build.mjs`, que monta `.vercel/output` no formato Build Output API:
 
-1. **`api`:** Root Directory `apps/api`. A Vercel detecta o Hono em `src/index.ts`. Configure as variáveis de `apps/api/.env.example`, com `APP_URL` igual ao domínio público do projeto `web`.
-2. **`web`:** Root Directory `apps/web`, build `vite build`, saída `dist`. Em `apps/web/vercel.json`, troque `TROQUE-PELO-PROJETO-API` pelo domínio do projeto `api`. Os rewrites mandam `/api/*` e `/p/*` para a API, então o navegador só fala com um domínio e os cookies funcionam.
-3. **Banco:** aplique as migrations no Neon com `DATABASE_URL=... pnpm --filter @12for12/db migrate`.
+- `static/` com o front (`apps/web/dist`). Qualquer caminho que não seja arquivo cai no `index.html`.
+- `functions/index.func/` com a API inteira num arquivo só (esbuild), o `sharp` com binários de Linux e o `index.html` para a prévia de link. Atende `/api/*` e `/p/:code`, na região `gru1` (São Paulo).
+- No deploy de **produção**, o build aplica as migrations antes de tudo. Em preview, não mexe no banco.
+
+Como o front e a API estão no mesmo domínio, não há rewrites entre projetos nem configuração de CORS.
+
+### Variáveis
+
+| Variável | De onde vem |
+| --- | --- |
+| `DATABASE_URL` | Sozinha, ao ligar um banco **Neon** ao projeto (Storage → Neon). Use a região São Paulo (`aws-sa-east-1`). |
+| `BLOB_READ_WRITE_TOKEN` ou `BLOB_STORE_ID` | Sozinha, ao ligar uma loja **Vercel Blob pública** ao projeto. Sem ela, o upload de capas fica desligado. |
+| `APP_URL` | Opcional. Sem ela, usa o domínio de produção do projeto (`VERCEL_PROJECT_PRODUCTION_URL`). Defina se usar domínio próprio. |
+| `BETTER_AUTH_SECRET` | Opcional. Sem ela, o app gera uma chave na primeira requisição e guarda na tabela `app_secrets`. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Você. Sem elas, os e-mails de confirmação e de nova senha **não saem**: o link aparece só no log da função. A Resend exige domínio próprio para mandar para qualquer pessoa. |
+| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Você (aplicativo na Twitch, conta com 2FA). Sem elas, a busca de jogos fica desligada e só dá para cadastrar jogo à mão. |
+| `OPENAI_API_KEY` | Você. Sem ela, todo upload de capa é recusado (na dúvida, não publica). |
+| `STEAMGRIDDB_API_KEY` | Você. Opcional: capas alternativas. |
+
+Depois de criar ou mudar variáveis, faça um **Redeploy** para elas valerem.
+
+### Testar o build da Vercel na sua máquina
+
+```bash
+node scripts/vercel-build.mjs   # gera .vercel/output (sem banco, pula as migrations)
+```
+
+Para testar a função gerada contra um Postgres local, aponte `NEON_WS_PROXY` para um proxy WebSocket→TCP (o driver do Neon só fala WebSocket) e rode `VERCEL_ENV=production` com `DATABASE_URL` do Postgres local.
 
 ## Banco
 
 ```bash
-pnpm db:generate                                   # nova migration a partir do schema
-DATABASE_URL=... pnpm --filter @12for12/db migrate # aplica no Neon
+pnpm db:generate                                          # nova migration a partir do schema
+DATABASE_URL=... node packages/db/scripts/migrate.mjs     # aplica (o deploy de produção já faz isso)
 ```
 
 ## Regras que valem lembrar
 
 - Toda escrita nas recomendações de um painel trava a linha do painel (`SELECT … FOR UPDATE`). Por isso o driver de produção é o `neon-serverless` (WebSocket), não o HTTP.
 - `author_id` com `ON DELETE SET NULL` implementa a anonimização na exclusão de conta.
-- Arquivos no R2 são apagados depois do commit; falha vira log.
+- Arquivos de capa (Blob ou R2) são apagados depois do commit; falha vira log.
 - O front esconde ou mostra ações com um espelho da matriz de permissões (`apps/web/src/lib/permissions.ts`), mas quem decide é a API.
 
 ## Conferir no primeiro deploy
@@ -88,7 +114,4 @@ DATABASE_URL=... pnpm --filter @12for12/db migrate # aplica no Neon
 - [ ] Campos de `external_games` no IGDB (`external_game_source` x `category`) e IDs de plataforma do seed (Switch 2 e Steam Deck estão sem ID).
 - [ ] URL da capa vertical da Steam (`library_600x900.jpg`) para jogos recentes.
 - [ ] Se a CDN da Vercel cacheia `/api/games/search` mesmo com cookie de sessão; senão, cachear em `app_cache`.
-- [ ] `sharp` no empacotamento da Vercel; se falhar, fixar a versão.
-- [ ] Se o build da Vercel resolve os pacotes do workspace (`@12for12/*` exportam `.ts`); senão, adicionar um bundle com esbuild/tsup.
-- [ ] Funções e Neon na mesma região.
-- [ ] Rewrites do projeto `web` repassando o cookie de sessão do Better Auth.
+- [ ] URL pública que o Vercel Blob devolve igual à montada pelo app (se não, aparece um aviso no log).

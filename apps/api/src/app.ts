@@ -50,7 +50,9 @@ import { fallbackIndexHtml, injectMeta, panelOgMeta } from './og.ts';
 import type { AlternativeCovers, CoverOption, GameCatalog, ImageModerator, Logger, Mailer, ObjectStorage } from './ports.ts';
 
 export type AppServices = {
-  config: Pick<AppConfig, 'APP_URL' | 'BETTER_AUTH_SECRET' | 'RATE_LIMIT_ENABLED'>;
+  config: Pick<AppConfig, 'APP_URL' | 'RATE_LIMIT_ENABLED'>;
+  /** Chave do Better Auth: do ambiente ou gerada e guardada no banco na primeira execução. */
+  authSecret: (db: Database) => Promise<string>;
   /** Conexão nova a cada requisição (serverless). */
   openDb: () => DbHandle;
   makeCatalog: (db: Database) => GameCatalog;
@@ -126,6 +128,7 @@ export function createApp(s: AppServices) {
       'auth',
       createAuth(handle.db, {
         config: s.config,
+        secret: await s.authSecret(handle.db),
         mailer: s.mailer,
         log: s.log,
         onBeforeDeleteUser: (userId) => deleteOwnedPanels(deps, userId),

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
 import { eq } from 'drizzle-orm';
-import { panels, rateLimit, recommendations, type Database } from '@12for12/db';
+import { appSecrets, panels, rateLimit, recommendations, type Database } from '@12for12/db';
 import { createApp } from '../src/app.ts';
+import { loadOrCreateSecret } from '../src/secrets.ts';
 import type { MailMessage, Mailer } from '../src/ports.ts';
 import { createTestDb, FakeCatalog, FakeModerator, FakeStorage, silentLogger } from './helpers.ts';
 
@@ -32,7 +33,8 @@ const catalog = new FakeCatalog();
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
   app = createApp({
-    config: { APP_URL, BETTER_AUTH_SECRET: 'test-secret-test-secret-test-secret-00', RATE_LIMIT_ENABLED: false },
+    config: { APP_URL, RATE_LIMIT_ENABLED: false },
+    authSecret: async () => 'test-secret-test-secret-test-secret-00',
     openDb: () => ({ db, close: async () => {} }),
     makeCatalog: () => catalog,
     alternativeCovers: null,
@@ -214,7 +216,9 @@ describe('API', () => {
 
   it('limite de tentativas grava no banco e bloqueia excesso de login', async () => {
     const limited = createApp({
-      config: { APP_URL, BETTER_AUTH_SECRET: 'test-secret-test-secret-test-secret-00', RATE_LIMIT_ENABLED: true },
+      config: { APP_URL, RATE_LIMIT_ENABLED: true },
+      // Aqui a chave vem do banco, como em produção sem BETTER_AUTH_SECRET.
+      authSecret: (db) => loadOrCreateSecret(db, 'better_auth_secret'),
       openDb: () => ({ db, close: async () => {} }),
       makeCatalog: () => catalog,
       alternativeCovers: null,

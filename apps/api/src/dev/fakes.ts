@@ -1,5 +1,5 @@
 // Substitutos usados só pelo dev-server quando faltam as chaves externas.
-// Nunca são usados em produção (src/index.ts não importa este arquivo).
+// Nunca são usados em produção (src/vercel.ts não importa este arquivo).
 import type { CatalogGame, GameCatalog, ImageModerator, Logger, ObjectStorage } from '../ports.ts';
 
 const fixtures: [number, string, number][] = [

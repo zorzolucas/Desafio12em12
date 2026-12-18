@@ -157,3 +157,13 @@ export const appCache = pgTable('app_cache', {
   value: text('value').notNull(),
   expiresAt: timestamp('expires_at', tz).notNull(),
 });
+
+/**
+ * Segredos que o próprio app gera na primeira execução e guarda no banco,
+ * para ninguém precisar criar e colar à mão (ex.: a chave do Better Auth).
+ */
+export const appSecrets = pgTable('app_secrets', {
+  name: text('name').primaryKey(),
+  value: text('value').notNull(),
+  createdAt: timestamp('created_at', tz).notNull().defaultNow(),
+});

@@ -9,7 +9,8 @@ import { resetPasswordEmail, verificationEmail } from './integrations/mailer.ts'
 import type { Logger, Mailer } from './ports.ts';
 
 export type AuthServices = {
-  config: Pick<AppConfig, 'APP_URL' | 'BETTER_AUTH_SECRET' | 'RATE_LIMIT_ENABLED'>;
+  config: Pick<AppConfig, 'APP_URL' | 'RATE_LIMIT_ENABLED'>;
+  secret: string;
   mailer: Mailer;
   log: Logger;
   /** Apaga os painéis da pessoa antes de o Better Auth remover a linha em user. */
@@ -25,7 +26,7 @@ export function createAuth(db: Database, s: AuthServices) {
     appName: '12 for 12',
     baseURL: s.config.APP_URL,
     basePath: '/api/auth',
-    secret: s.config.BETTER_AUTH_SECRET,
+    secret: s.secret,
     trustedOrigins: [s.config.APP_URL],
     database: drizzleAdapter(db, { provider: 'pg', schema }),
     emailAndPassword: {

@@ -1,13 +1,16 @@
 import { AppError } from '@12for12/shared';
-import { createNeonDb } from '@12for12/db';
+import { createNeonDb, type Database } from '@12for12/db';
 import type { AppServices } from './app.ts';
+import { fallbackIndexHtml } from './og.ts';
 import type { AppConfig } from './config.ts';
 import { IgdbCatalog } from './integrations/igdb.ts';
 import { ConsoleMailer, ResendMailer } from './integrations/mailer.ts';
 import { OpenAiImageModerator, unavailableModerator } from './integrations/moderation.ts';
+import { VercelBlobStorage } from './integrations/blob.ts';
 import { R2Storage } from './integrations/r2.ts';
 import { SteamGridDbCovers } from './integrations/steamgriddb.ts';
-import { consoleLogger, type GameCatalog, type ObjectStorage } from './ports.ts';
+import { consoleLogger, type GameCatalog, type Logger, type ObjectStorage } from './ports.ts';
+import { loadOrCreateSecret } from './secrets.ts';
 
 const unavailableCatalog: GameCatalog = {
   async search() {
@@ -26,34 +29,28 @@ const disabledStorage: ObjectStorage = {
   publicUrl: (key) => key,
 };
 
-/** Cache do index.html por instância: é um arquivo estático, muda só a cada deploy do web. */
-function indexHtmlLoader(appUrl: string) {
-  let cached: { html: string; at: number } | null = null;
-  return async () => {
-    if (cached && Date.now() - cached.at < 5 * 60_000) return cached.html;
-    const res = await fetch(`${appUrl.replace(/\/$/, '')}/index.html`, { signal: AbortSignal.timeout(3_000) });
-    if (!res.ok) throw new Error(`index.html respondeu ${res.status}`);
-    cached = { html: await res.text(), at: Date.now() };
-    return cached.html;
-  };
-}
-
 export function createProductionServices(config: AppConfig): AppServices {
   const log = consoleLogger;
 
-  const storage =
-    config.R2_ACCOUNT_ID && config.R2_ACCESS_KEY_ID && config.R2_SECRET_ACCESS_KEY && config.R2_BUCKET && config.R2_PUBLIC_BASE_URL
-      ? new R2Storage({
-          accountId: config.R2_ACCOUNT_ID,
-          accessKeyId: config.R2_ACCESS_KEY_ID,
-          secretAccessKey: config.R2_SECRET_ACCESS_KEY,
-          bucket: config.R2_BUCKET,
-          publicBaseUrl: config.R2_PUBLIC_BASE_URL,
-        })
-      : disabledStorage;
+  const storage = chooseStorage(config, log);
+  if (!config.RESEND_API_KEY) {
+    log.warn('E-mail não configurado: os links de confirmação e de nova senha vão só para o log.');
+  }
+
+  // Uma leitura por instância; se falhar, tenta de novo na próxima requisição.
+  let secret: Promise<string> | null = null;
+  const authSecret = (db: Database) => {
+    if (config.BETTER_AUTH_SECRET) return Promise.resolve(config.BETTER_AUTH_SECRET);
+    secret ??= loadOrCreateSecret(db, 'better_auth_secret').catch((error: unknown) => {
+      secret = null;
+      throw error;
+    });
+    return secret;
+  };
 
   return {
     config,
+    authSecret,
     openDb: () => createNeonDb(config.DATABASE_URL),
     makeCatalog: (db) =>
       config.TWITCH_CLIENT_ID && config.TWITCH_CLIENT_SECRET
@@ -70,6 +67,21 @@ export function createProductionServices(config: AppConfig): AppServices {
       : unavailableModerator,
     mailer: config.RESEND_API_KEY ? new ResendMailer(config.RESEND_API_KEY, config.EMAIL_FROM) : new ConsoleMailer(log),
     log,
-    loadIndexHtml: indexHtmlLoader(config.APP_URL),
+    loadIndexHtml: async () => fallbackIndexHtml,
   };
+}
+
+function chooseStorage(config: AppConfig, log: Logger): ObjectStorage {
+  if (config.R2_ACCOUNT_ID && config.R2_ACCESS_KEY_ID && config.R2_SECRET_ACCESS_KEY && config.R2_BUCKET && config.R2_PUBLIC_BASE_URL) {
+    return new R2Storage({
+      accountId: config.R2_ACCOUNT_ID,
+      accessKeyId: config.R2_ACCESS_KEY_ID,
+      secretAccessKey: config.R2_SECRET_ACCESS_KEY,
+      bucket: config.R2_BUCKET,
+      publicBaseUrl: config.R2_PUBLIC_BASE_URL,
+    });
+  }
+  const blobStore = VercelBlobStorage.storeIdFromEnv(config);
+  if (blobStore) return new VercelBlobStorage(blobStore, log);
+  return disabledStorage;
 }

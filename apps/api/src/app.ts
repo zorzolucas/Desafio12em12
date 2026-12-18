@@ -1,0 +1,343 @@
+import { Hono, type Context } from 'hono';
+import { nanoid } from 'nanoid';
+import { asc, eq } from 'drizzle-orm';
+import { z, ZodError } from 'zod';
+import {
+  AppError,
+  MAX_UPLOAD_BYTES,
+  commentInput,
+  createPanelInput,
+  createRecommendationInput,
+  deletePanelInput,
+  gameSearchQuery,
+  progressInput,
+  reorderInput,
+  updateMeInput,
+  updatePanelInput,
+  updateRecommendationInput,
+} from '@12for12/shared';
+import { platforms, user, type Database, type DbHandle } from '@12for12/db';
+import { createAuth, type Auth } from './auth.ts';
+import type { AppConfig } from './config.ts';
+import { createComment, deleteComment, editComment, listComments } from './domain/comments.ts';
+import { pgError, requireUser, requireVerified, type Actor, type DomainDeps } from './domain/context.ts';
+import { igdbCoverUrl, steamCoverUrl } from './domain/covers.ts';
+import {
+  banMember,
+  createPanel,
+  deleteOwnedPanels,
+  deletePanel,
+  getPanel,
+  listMembers,
+  listMyPanels,
+  openPanelByCode,
+  rotateInviteCode,
+  updatePanel,
+} from './domain/panels.ts';
+import {
+  assertCanChangeCover,
+  createRecommendation,
+  removeRecommendation,
+  reorderRecommendations,
+  setUploadedCover,
+  updateProgress,
+  updateRecommendation,
+} from './domain/recommendations.ts';
+import { processCover } from './integrations/image.ts';
+import { fallbackIndexHtml, injectMeta, panelOgMeta } from './og.ts';
+import type { AlternativeCovers, CoverOption, GameCatalog, ImageModerator, Logger, Mailer, ObjectStorage } from './ports.ts';
+
+export type AppServices = {
+  config: Pick<AppConfig, 'APP_URL' | 'BETTER_AUTH_SECRET' | 'RATE_LIMIT_ENABLED'>;
+  /** Conexão nova a cada requisição (serverless). */
+  openDb: () => DbHandle;
+  makeCatalog: (db: Database) => GameCatalog;
+  alternativeCovers: AlternativeCovers | null;
+  storage: ObjectStorage;
+  moderator: ImageModerator;
+  mailer: Mailer;
+  log: Logger;
+  /** index.html publicado pelo projeto web, para a rota /p/:code. */
+  loadIndexHtml: () => Promise<string>;
+};
+
+type Env = {
+  Variables: {
+    db: Database;
+    deps: DomainDeps;
+    auth: Auth;
+    actor: Actor;
+  };
+};
+
+const uuidParam = z.uuid();
+const inviteCodeParam = z.string().regex(/^[A-Za-z0-9_-]{6,32}$/);
+const coversQuery = z
+  .object({
+    igdbId: z.coerce.number().int().positive().optional(),
+    title: z.string().trim().min(1).max(120).optional(),
+  })
+  .refine((q) => q.igdbId !== undefined || q.title !== undefined, 'Informe igdbId ou title');
+
+function idParam(c: Context, name: string): string {
+  const parsed = uuidParam.safeParse(c.req.param(name));
+  if (!parsed.success) throw new AppError('NOT_FOUND', 'Não encontrado');
+  return parsed.data;
+}
+
+async function readJson<S extends z.ZodType>(c: Context, schema: S): Promise<z.infer<S>> {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    throw new AppError('VALIDATION', 'Corpo da requisição precisa ser JSON');
+  }
+  return schema.parse(raw);
+}
+
+export function createApp(s: AppServices) {
+  const app = new Hono<Env>();
+  const uploadUrl = (key: string) => s.storage.publicUrl(key);
+
+  app.onError((err, c) => {
+    if (err instanceof AppError) {
+      return c.json({ code: err.code, message: err.message }, err.status as 400);
+    }
+    if (err instanceof ZodError) {
+      return c.json({ code: 'VALIDATION', message: err.issues[0]?.message ?? 'Dados inválidos' }, 400);
+    }
+    s.log.error('Erro inesperado', { path: c.req.path, error: err });
+    return c.json({ code: 'INTERNAL', message: 'Algo deu errado' }, 500);
+  });
+
+  // Banco, dependências e Better Auth por requisição.
+  const withDb = async (c: Context<Env>, next: () => Promise<void>) => {
+    const handle = s.openDb();
+    const deps: DomainDeps = { db: handle.db, catalog: s.makeCatalog(handle.db), storage: s.storage, log: s.log };
+    c.set('db', handle.db);
+    c.set('deps', deps);
+    c.set(
+      'auth',
+      createAuth(handle.db, {
+        config: s.config,
+        mailer: s.mailer,
+        log: s.log,
+        onBeforeDeleteUser: (userId) => deleteOwnedPanels(deps, userId),
+      }),
+    );
+    try {
+      await next();
+    } finally {
+      await handle.close().catch((error) => s.log.warn('Falha ao fechar conexão', { error }));
+    }
+  };
+  app.use('/api/*', withDb);
+  app.use('/p/*', withDb);
+
+  app.on(['GET', 'POST'], '/api/auth/*', (c) => c.var.auth.handler(c.req.raw));
+
+  // Sessão -> actor (fora das rotas do próprio Better Auth).
+  app.use('/api/*', async (c, next) => {
+    if (c.req.path.startsWith('/api/auth/')) return next();
+    const session = await c.var.auth.api.getSession({ headers: c.req.raw.headers });
+    c.set('actor', session ? { userId: session.user.id, emailVerified: session.user.emailVerified } : null);
+    await next();
+  });
+
+  // ---- Conta ----
+  app.get('/api/me', async (c) => {
+    const me = requireUser(c.var.actor);
+    const [row] = await c.var.db
+      .select({ id: user.id, email: user.email, handle: user.handle, emailVerified: user.emailVerified })
+      .from(user)
+      .where(eq(user.id, me.userId));
+    if (!row) throw new AppError('UNAUTHENTICATED');
+    return c.json(row);
+  });
+
+  app.patch('/api/me', async (c) => {
+    const me = requireUser(c.var.actor);
+    const { handle } = await readJson(c, updateMeInput);
+    try {
+      await c.var.db.update(user).set({ handle }).where(eq(user.id, me.userId));
+    } catch (error) {
+      if (pgError(error).code === '23505') throw new AppError('HANDLE_TAKEN', 'Esse @nome já está em uso');
+      throw error;
+    }
+    return c.json({ handle });
+  });
+
+  // ---- Catálogo ----
+  app.get('/api/platforms', async (c) => {
+    const rows = await c.var.db
+      .select({ id: platforms.id, slug: platforms.slug, name: platforms.name, igdbPlatformId: platforms.igdbPlatformId })
+      .from(platforms)
+      .orderBy(asc(platforms.id));
+    return c.json(rows);
+  });
+
+  app.get('/api/games/search', async (c) => {
+    requireVerified(c.var.actor);
+    const { q } = gameSearchQuery.parse({ q: c.req.query('q') ?? '' });
+    const results = await c.var.deps.catalog.search(q);
+    c.header('Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=3600');
+    return c.json(results);
+  });
+
+  app.get('/api/games/covers', async (c) => {
+    requireVerified(c.var.actor);
+    const q = coversQuery.parse({ igdbId: c.req.query('igdbId'), title: c.req.query('title') });
+    const options: CoverOption[] = [];
+    let title = q.title ?? null;
+    let steamAppId: number | null = null;
+    if (q.igdbId !== undefined) {
+      const game = await c.var.deps.catalog.getById(q.igdbId);
+      if (!game) throw new AppError('GAME_NOT_FOUND', 'Jogo não encontrado no catálogo');
+      title = game.title;
+      steamAppId = game.steamAppId;
+      if (game.coverImageId) {
+        options.push({ source: 'igdb', ref: game.coverImageId, url: igdbCoverUrl(game.coverImageId) });
+      }
+      if (game.steamAppId) {
+        options.push({ source: 'steam', ref: String(game.steamAppId), url: steamCoverUrl(game.steamAppId) });
+      }
+    }
+    if (s.alternativeCovers && title) options.push(...(await s.alternativeCovers.find({ title, steamAppId })));
+    return c.json({ options });
+  });
+
+  // ---- Painéis ----
+  app.get('/api/panels', async (c) => c.json(await listMyPanels(c.var.deps, c.var.actor)));
+
+  app.post('/api/panels', async (c) => {
+    const input = await readJson(c, createPanelInput);
+    return c.json(await createPanel(c.var.deps, c.var.actor, input), 201);
+  });
+
+  app.get('/api/p/:code', async (c) => {
+    const parsed = inviteCodeParam.safeParse(c.req.param('code'));
+    if (!parsed.success) throw new AppError('LINK_EXPIRED', 'Link expirado ou inválido');
+    return c.json(await openPanelByCode(c.var.deps, c.var.actor, parsed.data, uploadUrl));
+  });
+
+  app.get('/api/panels/:id', async (c) =>
+    c.json(await getPanel(c.var.deps, c.var.actor, idParam(c, 'id'), uploadUrl)),
+  );
+
+  app.patch('/api/panels/:id', async (c) => {
+    const input = await readJson(c, updatePanelInput);
+    return c.json(await updatePanel(c.var.deps, c.var.actor, idParam(c, 'id'), input));
+  });
+
+  app.delete('/api/panels/:id', async (c) => {
+    const { confirmTitle } = await readJson(c, deletePanelInput);
+    await deletePanel(c.var.deps, c.var.actor, idParam(c, 'id'), confirmTitle);
+    return c.body(null, 204);
+  });
+
+  app.post('/api/panels/:id/invite-code', async (c) =>
+    c.json({ inviteCode: await rotateInviteCode(c.var.deps, c.var.actor, idParam(c, 'id')) }),
+  );
+
+  app.put('/api/panels/:id/order', async (c) => {
+    const { recommendationIds } = await readJson(c, reorderInput);
+    await reorderRecommendations(c.var.deps, c.var.actor, idParam(c, 'id'), recommendationIds);
+    return c.body(null, 204);
+  });
+
+  app.get('/api/panels/:id/members', async (c) =>
+    c.json(await listMembers(c.var.deps, c.var.actor, idParam(c, 'id'))),
+  );
+
+  app.post('/api/panels/:id/bans/:userId', async (c) => {
+    await banMember(c.var.deps, c.var.actor, idParam(c, 'id'), c.req.param('userId'));
+    return c.body(null, 204);
+  });
+
+  // ---- Recomendações ----
+  app.post('/api/panels/:id/recommendations', async (c) => {
+    const input = await readJson(c, createRecommendationInput);
+    return c.json(await createRecommendation(c.var.deps, c.var.actor, idParam(c, 'id'), input), 201);
+  });
+
+  app.patch('/api/recommendations/:id', async (c) => {
+    const input = await readJson(c, updateRecommendationInput);
+    return c.json(await updateRecommendation(c.var.deps, c.var.actor, idParam(c, 'id'), input));
+  });
+
+  app.put('/api/recommendations/:id/cover', async (c) => {
+    const recId = idParam(c, 'id');
+    const { deps, actor } = c.var;
+    await assertCanChangeCover(deps, actor, recId); // antes de gastar CPU
+
+    const declared = Number(c.req.header('content-length') ?? 0);
+    if (declared > MAX_UPLOAD_BYTES) throw new AppError('FILE_TOO_LARGE', 'A imagem passa de 4,5 MB');
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch {
+      throw new AppError('VALIDATION', 'Envie a imagem em multipart/form-data, no campo "file"');
+    }
+    const file = form.get('file');
+    if (!(file instanceof File)) throw new AppError('VALIDATION', 'Envie a imagem no campo "file"');
+    if (file.size > MAX_UPLOAD_BYTES) throw new AppError('FILE_TOO_LARGE', 'A imagem passa de 4,5 MB');
+
+    const cover = await processCover(new Uint8Array(await file.arrayBuffer()));
+    const verdict = await s.moderator.check(cover.data, cover.contentType);
+    if (!verdict.allowed) throw new AppError('MODERATION_REJECTED', 'Essa imagem não passou na moderação');
+
+    const key = `covers/${recId}/${nanoid(12)}.webp`;
+    await s.storage.put(key, cover.data, cover.contentType);
+    const rec = await setUploadedCover(deps, actor, recId, key);
+    return c.json({ ...rec, coverUrl: uploadUrl(key) });
+  });
+
+  app.delete('/api/recommendations/:id', async (c) => {
+    await removeRecommendation(c.var.deps, c.var.actor, idParam(c, 'id'));
+    return c.body(null, 204);
+  });
+
+  app.patch('/api/recommendations/:id/progress', async (c) => {
+    const input = await readJson(c, progressInput);
+    return c.json(await updateProgress(c.var.deps, c.var.actor, idParam(c, 'id'), input));
+  });
+
+  // ---- Conversa ----
+  app.get('/api/recommendations/:id/comments', async (c) =>
+    c.json(await listComments(c.var.deps, c.var.actor, idParam(c, 'id'))),
+  );
+
+  app.post('/api/recommendations/:id/comments', async (c) => {
+    const { body } = await readJson(c, commentInput);
+    return c.json(await createComment(c.var.deps, c.var.actor, idParam(c, 'id'), body), 201);
+  });
+
+  app.patch('/api/comments/:id', async (c) => {
+    const { body } = await readJson(c, commentInput);
+    return c.json(await editComment(c.var.deps, c.var.actor, idParam(c, 'id'), body));
+  });
+
+  app.delete('/api/comments/:id', async (c) => {
+    await deleteComment(c.var.deps, c.var.actor, idParam(c, 'id'));
+    return c.body(null, 204);
+  });
+
+  app.all('/api/*', (c) => c.json({ code: 'NOT_FOUND', message: 'Rota não encontrada' }, 404));
+
+  // ---- Prévia do link (Open Graph) ----
+  app.get('/p/:code', async (c) => {
+    const parsed = inviteCodeParam.safeParse(c.req.param('code'));
+    const [indexHtml, meta] = await Promise.all([
+      s.loadIndexHtml().catch((error) => {
+        s.log.warn('index.html indisponível, usando o mínimo', { error });
+        return fallbackIndexHtml;
+      }),
+      parsed.success ? panelOgMeta(c.var.db, parsed.data, s.config.APP_URL, uploadUrl) : Promise.resolve(null),
+    ]);
+    c.header('X-Robots-Tag', 'noindex, nofollow');
+    c.header('Cache-Control', 'public, s-maxage=60');
+    return c.html(injectMeta(indexHtml, meta), meta ? 200 : 404);
+  });
+
+  return app;
+}

@@ -1,0 +1,64 @@
+/** Códigos estáveis que a interface traduz. */
+export const ErrorCode = {
+  VALIDATION: 'VALIDATION',
+  UNAUTHENTICATED: 'UNAUTHENTICATED',
+  EMAIL_NOT_VERIFIED: 'EMAIL_NOT_VERIFIED',
+  FORBIDDEN: 'FORBIDDEN',
+  NOT_FOUND: 'NOT_FOUND',
+  LINK_EXPIRED: 'LINK_EXPIRED',
+  PANEL_FULL: 'PANEL_FULL',
+  ALREADY_RECOMMENDED: 'ALREADY_RECOMMENDED',
+  DUPLICATE_GAME: 'DUPLICATE_GAME',
+  PHASE_LOCKED: 'PHASE_LOCKED',
+  OWNER_CANNOT_RECOMMEND: 'OWNER_CANNOT_RECOMMEND',
+  TITLE_MISMATCH: 'TITLE_MISMATCH',
+  ORDER_MISMATCH: 'ORDER_MISMATCH',
+  HANDLE_TAKEN: 'HANDLE_TAKEN',
+  GAME_NOT_FOUND: 'GAME_NOT_FOUND',
+  INVALID_COVER: 'INVALID_COVER',
+  FILE_TOO_LARGE: 'FILE_TOO_LARGE',
+  UNSUPPORTED_FILE: 'UNSUPPORTED_FILE',
+  MODERATION_REJECTED: 'MODERATION_REJECTED',
+  MODERATION_UNAVAILABLE: 'MODERATION_UNAVAILABLE',
+  UPSTREAM_UNAVAILABLE: 'UPSTREAM_UNAVAILABLE',
+} as const;
+
+export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
+
+const defaultStatus: Record<ErrorCode, number> = {
+  VALIDATION: 400,
+  UNAUTHENTICATED: 401,
+  EMAIL_NOT_VERIFIED: 403,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  LINK_EXPIRED: 404,
+  PANEL_FULL: 409,
+  ALREADY_RECOMMENDED: 409,
+  DUPLICATE_GAME: 409,
+  PHASE_LOCKED: 409,
+  OWNER_CANNOT_RECOMMEND: 409,
+  TITLE_MISMATCH: 400,
+  ORDER_MISMATCH: 409,
+  HANDLE_TAKEN: 409,
+  GAME_NOT_FOUND: 404,
+  INVALID_COVER: 400,
+  FILE_TOO_LARGE: 413,
+  UNSUPPORTED_FILE: 415,
+  MODERATION_REJECTED: 422,
+  MODERATION_UNAVAILABLE: 503,
+  UPSTREAM_UNAVAILABLE: 502,
+};
+
+export class AppError extends Error {
+  readonly code: ErrorCode;
+  readonly status: number;
+
+  constructor(code: ErrorCode, message?: string, status?: number) {
+    super(message ?? code);
+    this.name = 'AppError';
+    this.code = code;
+    this.status = status ?? defaultStatus[code];
+  }
+}
+
+export type ApiError = { code: ErrorCode; message: string };

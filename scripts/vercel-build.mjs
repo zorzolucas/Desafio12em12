@@ -4,7 +4,7 @@
 //   .vercel/output/
 //     config.json                 rotas
 //     static/                     apps/web/dist
-//     functions/index.func/       API empacotada + sharp + index.html
+//     functions/api.func/         API empacotada + sharp + index.html
 //
 // Rodar localmente: node scripts/vercel-build.mjs (sem banco, pula as migrations).
 import { execFileSync } from 'node:child_process';
@@ -14,7 +14,8 @@ import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out = `${root}.vercel/output`;
-const fn = `${out}/functions/index.func`;
+// Não pode se chamar "index": a Vercel serve uma função index.func na raiz (/), por cima do index.html.
+const fn = `${out}/functions/api.func`;
 const webDist = `${root}apps/web/dist`;
 
 /** São Paulo. O banco da Neon fica na mesma região (aws-sa-east-1). */
@@ -106,8 +107,8 @@ await writeFile(
       version: 3,
       routes: [
         { src: '^/assets/(.*)$', headers: { 'cache-control': 'public, max-age=31536000, immutable' }, continue: true },
-        { src: '^/api(?:/.*)?$', dest: '/index' },
-        { src: '^/p/[^/]+/?$', dest: '/index' },
+        { src: '^/api(?:/.*)?$', dest: '/api' },
+        { src: '^/p/[^/]+/?$', dest: '/api' },
         { handle: 'filesystem' },
         { src: '^/assets/.*$', status: 404 },
         { src: '^/.*$', dest: '/index.html' },

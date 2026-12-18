@@ -67,7 +67,7 @@ pnpm typecheck   # tsc em todos os pacotes
 É **um projeto só**, com a raiz do repositório como Root Directory. O `vercel.json` manda a Vercel rodar `scripts/vercel-build.mjs`, que monta `.vercel/output` no formato Build Output API:
 
 - `static/` com o front (`apps/web/dist`). Qualquer caminho que não seja arquivo cai no `index.html`.
-- `functions/index.func/` com a API inteira num arquivo só (esbuild), o `sharp` com binários de Linux e o `index.html` para a prévia de link. Atende `/api/*` e `/p/:code`, na região `gru1` (São Paulo).
+- `functions/api.func/` com a API inteira num arquivo só (esbuild), o `sharp` com binários de Linux e o `index.html` para a prévia de link. Atende `/api/*` e `/p/:code`, na região `gru1` (São Paulo).
 - No deploy de **produção**, o build aplica as migrations antes de tudo. Em preview, não mexe no banco.
 
 Como o front e a API estão no mesmo domínio, não há rewrites entre projetos nem configuração de CORS.

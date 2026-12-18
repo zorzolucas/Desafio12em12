@@ -1,0 +1,67 @@
+@import 'tailwindcss';
+/* "standard" traz os eixos de peso e largura; a largura estreita é usada nos títulos */
+@import '@fontsource-variable/bricolage-grotesque/standard.css';
+
+@theme {
+  --font-sans: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
+
+  /* Noite índigo do pôster do desafio */
+  --color-ink: #14112b;
+  --color-surface: #1e1a3d;
+  --color-surface-2: #272250;
+  --color-line: #3a3470;
+  --color-text: #eeeaf8;
+  --color-muted: #a7a0c8;
+
+  /* O pôr do sol da faixa central: só na faixa e no botão principal */
+  --color-sunset-from: #ff8a3d;
+  --color-sunset-to: #e0367a;
+
+  /* Status dos jogos */
+  --color-playing: #f7c948;
+  --color-done: #4fd1a1;
+  --color-dropped: #8c86a8;
+  --color-danger: #ff7a7a;
+}
+
+@layer base {
+  html {
+    background: var(--color-ink);
+    color: var(--color-text);
+    color-scheme: dark;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-optical-sizing: auto;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100dvh;
+  }
+
+  :focus-visible {
+    outline: 2px solid #ffb27a;
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: #e0367a;
+    color: #fff;
+  }
+
+  dialog::backdrop {
+    background: rgb(10 8 24 / 0.72);
+  }
+}
+
+@utility bg-sunset {
+  background-image: linear-gradient(100deg, var(--color-sunset-from), var(--color-sunset-to));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

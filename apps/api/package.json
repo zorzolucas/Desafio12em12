@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./app-type": "./src/app-type.ts"
+  },
   "scripts": {
     "dev": "tsx watch src/dev-server.ts",
     "typecheck": "tsc -p tsconfig.json",

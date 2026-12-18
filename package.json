@@ -10,7 +10,9 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "db:generate": "pnpm --filter @12for12/db generate",
-    "dev:api": "pnpm --filter @12for12/api dev"
+    "dev:api": "pnpm --filter @12for12/api dev",
+    "dev:web": "pnpm --filter @12for12/web dev",
+    "build:web": "pnpm --filter @12for12/web build"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

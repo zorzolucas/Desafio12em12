@@ -1,15 +1,10 @@
-import { AppError, type CoverSource, type ExternalCoverInput } from '@12for12/shared';
+import { AppError, igdbCoverUrl, steamCoverUrl, type CoverSource, type ExternalCoverInput } from '@12for12/shared';
 import type { games } from '@12for12/db';
 
 type Game = typeof games.$inferSelect;
 export type Cover = { source: CoverSource; ref: string };
 
-export const igdbCoverUrl = (imageId: string) =>
-  `https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${imageId}.jpg`;
-
-/** Capa vertical 600x900 da Steam, servida pela CDN sem chave. */
-export const steamCoverUrl = (appId: number | string) =>
-  `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/library_600x900.jpg`;
+export { igdbCoverUrl, steamCoverUrl };
 
 export function coverUrl(
   source: CoverSource | null,

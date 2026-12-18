@@ -19,6 +19,8 @@ const webDist = `${root}apps/web/dist`;
 
 /** São Paulo. O banco da Neon fica na mesma região (aws-sa-east-1). */
 const REGION = process.env.VERCEL_FUNCTION_REGION || 'gru1';
+/** A função roda na mesma versão do Node que a Vercel usou no build (Settings → Node.js Version). */
+const NODE_MAJOR = process.versions.node.split('.')[0];
 
 const run = (cmd, args, cwd = root) => execFileSync(cmd, args, { cwd, stdio: 'inherit' });
 const step = (name) => console.log(`\n▸ ${name}`);
@@ -49,7 +51,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'esm',
-  target: 'node22',
+  target: `node${NODE_MAJOR}`,
   external: ['sharp'],
   sourcemap: 'linked',
   legalComments: 'none',
@@ -82,7 +84,7 @@ await writeFile(
   `${fn}/.vc-config.json`,
   JSON.stringify(
     {
-      runtime: 'nodejs22.x',
+      runtime: `nodejs${NODE_MAJOR}.x`,
       handler: 'index.mjs',
       launcherType: 'Nodejs',
       shouldAddHelpers: false,

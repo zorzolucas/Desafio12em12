@@ -80,7 +80,7 @@ Como o front e a API estão no mesmo domínio, não há rewrites entre projetos 
 | `BLOB_READ_WRITE_TOKEN` ou `BLOB_STORE_ID` | Sozinha, ao ligar uma loja **Vercel Blob pública** ao projeto. Sem ela, o upload de capas fica desligado. |
 | `APP_URL` | Opcional. Sem ela, usa o domínio de produção do projeto (`VERCEL_PROJECT_PRODUCTION_URL`). Defina se usar domínio próprio. |
 | `BETTER_AUTH_SECRET` | Opcional. Sem ela, o app gera uma chave na primeira requisição e guarda na tabela `app_secrets`. |
-| `RESEND_API_KEY`, `EMAIL_FROM` | Você. Sem elas, os e-mails de confirmação e de nova senha **não saem**: o link aparece só no log da função. A Resend exige domínio próprio para mandar para qualquer pessoa. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Você. Sem elas, **a confirmação de e-mail fica desligada**: contas novas já nascem confirmadas e as antigas valem como confirmadas. O link de nova senha aparece só no log da função. A Resend exige domínio próprio para mandar para qualquer pessoa. |
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Você (aplicativo na Twitch, conta com 2FA). Sem elas, a busca de jogos fica desligada e só dá para cadastrar jogo à mão. |
 | `OPENAI_API_KEY` | Você. Sem ela, todo upload de capa é recusado (na dúvida, não publica). |
 | `STEAMGRIDDB_API_KEY` | Você. Opcional: capas alternativas. |

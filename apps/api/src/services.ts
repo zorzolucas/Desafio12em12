@@ -33,8 +33,9 @@ export function createProductionServices(config: AppConfig): AppServices {
   const log = consoleLogger;
 
   const storage = chooseStorage(config, log);
-  if (!config.RESEND_API_KEY) {
-    log.warn('E-mail não configurado: os links de confirmação e de nova senha vão só para o log.');
+  const emailEnabled = Boolean(config.RESEND_API_KEY);
+  if (!emailEnabled) {
+    log.warn('E-mail não configurado: contas entram já confirmadas e o link de nova senha vai só para o log.');
   }
 
   // Uma leitura por instância; se falhar, tenta de novo na próxima requisição.
@@ -51,6 +52,7 @@ export function createProductionServices(config: AppConfig): AppServices {
   return {
     config,
     authSecret,
+    emailEnabled,
     openDb: () => createNeonDb(config.DATABASE_URL),
     makeCatalog: (db) =>
       config.TWITCH_CLIENT_ID && config.TWITCH_CLIENT_SECRET

@@ -53,6 +53,12 @@ export type AppServices = {
   config: Pick<AppConfig, 'APP_URL' | 'RATE_LIMIT_ENABLED'>;
   /** Chave do Better Auth: do ambiente ou gerada e guardada no banco na primeira execução. */
   authSecret: (db: Database) => Promise<string>;
+  /**
+   * Há envio de e-mail configurado? Sem ele ninguém consegue confirmar a conta,
+   * então a confirmação deixa de ser exigida: contas novas já nascem confirmadas
+   * e as antigas valem como confirmadas.
+   */
+  emailEnabled: boolean;
   /** Conexão nova a cada requisição (serverless). */
   openDb: () => DbHandle;
   makeCatalog: (db: Database) => GameCatalog;
@@ -129,6 +135,7 @@ export function createApp(s: AppServices) {
       createAuth(handle.db, {
         config: s.config,
         secret: await s.authSecret(handle.db),
+        emailEnabled: s.emailEnabled,
         mailer: s.mailer,
         log: s.log,
         onBeforeDeleteUser: (userId) => deleteOwnedPanels(deps, userId),
@@ -149,7 +156,10 @@ export function createApp(s: AppServices) {
   app.use('/api/*', async (c, next) => {
     if (c.req.path.startsWith('/api/auth/')) return next();
     const session = await c.var.auth.api.getSession({ headers: c.req.raw.headers });
-    c.set('actor', session ? { userId: session.user.id, emailVerified: session.user.emailVerified } : null);
+    c.set(
+      'actor',
+      session ? { userId: session.user.id, emailVerified: session.user.emailVerified || !s.emailEnabled } : null,
+    );
     await next();
   });
 
@@ -164,7 +174,7 @@ export function createApp(s: AppServices) {
         .from(user)
         .where(eq(user.id, me.userId));
       if (!row) throw new AppError('UNAUTHENTICATED');
-      return c.json(row);
+      return c.json({ ...row, emailVerified: me.emailVerified });
     })
     .patch('/me', json(updateMeInput), async (c) => {
       const me = requireUser(c.var.actor);

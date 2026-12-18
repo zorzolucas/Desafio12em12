@@ -11,6 +11,8 @@ import type { Logger, Mailer } from './ports.ts';
 export type AuthServices = {
   config: Pick<AppConfig, 'APP_URL' | 'RATE_LIMIT_ENABLED'>;
   secret: string;
+  /** Sem envio de e-mail, a conta nasce confirmada e nada é enviado no cadastro. */
+  emailEnabled: boolean;
   mailer: Mailer;
   log: Logger;
   /** Apaga os painéis da pessoa antes de o Better Auth remover a linha em user. */
@@ -40,7 +42,7 @@ export function createAuth(db: Database, s: AuthServices) {
       },
     },
     emailVerification: {
-      sendOnSignUp: true,
+      sendOnSignUp: s.emailEnabled,
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }) => {
         await s.mailer.send(verificationEmail(user.email, url));
@@ -74,7 +76,7 @@ export function createAuth(db: Database, s: AuthServices) {
               .where(eq(userTable.handle, parsed.data))
               .limit(1);
             if (taken) throw new APIError('BAD_REQUEST', { code: 'HANDLE_TAKEN', message: 'Esse @nome já está em uso' });
-            return { data: { ...user, handle: parsed.data } };
+            return { data: { ...user, handle: parsed.data, ...(s.emailEnabled ? {} : { emailVerified: true }) } };
           },
         },
       },

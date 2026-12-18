@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
 import { eq } from 'drizzle-orm';
-import { appSecrets, panels, rateLimit, recommendations, type Database } from '@12for12/db';
+import { appSecrets, panels, rateLimit, recommendations, user, type Database } from '@12for12/db';
 import { createApp } from '../src/app.ts';
 import { loadOrCreateSecret } from '../src/secrets.ts';
 import type { MailMessage, Mailer } from '../src/ports.ts';
@@ -35,6 +35,7 @@ beforeAll(async () => {
   app = createApp({
     config: { APP_URL, RATE_LIMIT_ENABLED: false },
     authSecret: async () => 'test-secret-test-secret-test-secret-00',
+    emailEnabled: true,
     openDb: () => ({ db, close: async () => {} }),
     makeCatalog: () => catalog,
     alternativeCovers: null,
@@ -51,7 +52,7 @@ afterAll(async () => {
 });
 
 /** Cliente mínimo que guarda o cookie de sessão, como um navegador. */
-function client() {
+function client(target: () => ReturnType<typeof createApp> = () => app) {
   let cookie = '';
   const call = async (method: string, path: string, body?: unknown, extra: RequestInit = {}) => {
     const headers = new Headers(extra.headers);
@@ -62,7 +63,7 @@ function client() {
       headers.set('Content-Type', 'application/json');
       payload = JSON.stringify(body);
     }
-    const res = await app.request(path, { method, headers, body: payload });
+    const res = await target().request(path, { method, headers, body: payload });
     const setCookies = res.headers.getSetCookie();
     if (setCookies.length > 0) {
       const jar = new Map(cookie ? cookie.split('; ').map((p) => p.split('=') as [string, string]) : []);
@@ -130,6 +131,46 @@ describe('API', () => {
     const res = await u.call('POST', '/api/panels', { title: 'X' });
     expect(res.status).toBe(403);
     expect((await res.json()).code).toBe('EMAIL_NOT_VERIFIED');
+  });
+
+  it('sem envio de e-mail, a conta já nasce confirmada e as antigas valem como confirmadas', async () => {
+    const pending = await signUp({ verify: false });
+    const sentBefore = mailer.sent.length;
+    const noEmail = createApp({
+      config: { APP_URL, RATE_LIMIT_ENABLED: false },
+      authSecret: async () => 'test-secret-test-secret-test-secret-00',
+      emailEnabled: false,
+      openDb: () => ({ db, close: async () => {} }),
+      makeCatalog: () => catalog,
+      alternativeCovers: null,
+      storage,
+      moderator,
+      mailer,
+      log: silentLogger,
+      loadIndexHtml: async () => '<!doctype html><html><head></head><body></body></html>',
+    });
+
+    const fresh = client(() => noEmail);
+    const res = await fresh.call('POST', '/api/auth/sign-up/email', {
+      email: 'sem-email@test.dev',
+      password: 'senha-forte-123',
+      name: 'sem_email',
+      handle: 'sem_email',
+    });
+    expect(res.status).toBe(200);
+    expect(mailer.sent.length).toBe(sentBefore);
+    // Gravado como confirmado, para continuar valendo quando o e-mail for configurado.
+    const [stored] = await db.select({ v: user.emailVerified }).from(user).where(eq(user.email, 'sem-email@test.dev'));
+    expect(stored?.v).toBe(true);
+    expect((await (await fresh.call('GET', '/api/me')).json()).emailVerified).toBe(true);
+    expect((await fresh.call('POST', '/api/panels', { title: 'Sem e-mail' })).status).toBe(201);
+
+    // A mesma sessão de quem se cadastrou antes, agora num servidor sem e-mail.
+    const before = client(() => noEmail);
+    const signIn = await before.call('POST', '/api/auth/sign-in/email', { email: pending.email, password: 'senha-forte-123' });
+    expect(signIn.status).toBe(200);
+    expect((await (await before.call('GET', '/api/me')).json()).emailVerified).toBe(true);
+    expect((await before.call('POST', '/api/panels', { title: 'Antes do e-mail' })).status).toBe(201);
   });
 
   it('fluxo completo: painel, link, recomendação, capa, conversa e prévia', async () => {
@@ -219,6 +260,7 @@ describe('API', () => {
       config: { APP_URL, RATE_LIMIT_ENABLED: true },
       // Aqui a chave vem do banco, como em produção sem BETTER_AUTH_SECRET.
       authSecret: (db) => loadOrCreateSecret(db, 'better_auth_secret'),
+      emailEnabled: true,
       openDb: () => ({ db, close: async () => {} }),
       makeCatalog: () => catalog,
       alternativeCovers: null,

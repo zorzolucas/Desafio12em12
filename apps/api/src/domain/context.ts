@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { AppError } from '@12for12/shared';
 import { panelMembers, panels, type Database } from '@12for12/db';
-import type { GameCatalog, Logger, ObjectStorage } from '../ports.ts';
+import type { GameCatalog, Logger, ObjectStorage, SteamStore } from '../ports.ts';
 
 /** Quem está chamando. null = sem sessão. */
 export type Actor = { userId: string; emailVerified: boolean } | null;
@@ -12,7 +12,10 @@ export type Panel = typeof panels.$inferSelect;
 
 export type DomainDeps = {
   db: Database;
-  catalog: GameCatalog;
+  /** IGDB; null quando as chaves da Twitch não estão configuradas. */
+  catalog: GameCatalog | null;
+  /** Loja da Steam, sem chave. */
+  steam: SteamStore;
   storage: ObjectStorage;
   log: Logger;
   now?: () => Date;

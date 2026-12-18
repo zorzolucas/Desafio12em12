@@ -10,6 +10,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { user } from './auth-schema.ts';
@@ -18,7 +19,7 @@ export * from './auth-schema.ts';
 
 export const panelStatus = pgEnum('panel_status', ['collecting', 'in_progress', 'finished']);
 export const gameStatus = pgEnum('game_status', ['not_started', 'playing', 'completed', 'dropped']);
-export const gameSource = pgEnum('game_source', ['igdb', 'manual']);
+export const gameSource = pgEnum('game_source', ['igdb', 'manual', 'steam']);
 export const coverSource = pgEnum('cover_source', ['igdb', 'steam', 'steamgriddb', 'upload']);
 
 const tz = { withTimezone: true } as const;
@@ -78,8 +79,9 @@ export const games = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     source: gameSource('source').notNull(),
-    /** Null quando manual. Jogos do catálogo têm uma linha só, compartilhada entre painéis. */
+    /** Só nos jogos do IGDB. Jogos de catálogo (IGDB ou Steam) têm uma linha só, compartilhada entre painéis. */
     igdbId: integer('igdb_id').unique(),
+    /** Nos jogos da Steam é a chave; nos do IGDB vem de external_games, quando existe. */
     steamAppId: integer('steam_app_id'),
     title: text('title').notNull(),
     normalizedTitle: text('normalized_title').notNull(),
@@ -88,7 +90,13 @@ export const games = pgTable(
     releaseYear: smallint('release_year'),
     ...timestamps,
   },
-  (t) => [check('games_igdb_id_matches_source', sql`(${t.source} = 'igdb') = (${t.igdbId} is not null)`)],
+  (t) => [
+    check('games_igdb_id_matches_source', sql`(${t.source} = 'igdb') = (${t.igdbId} is not null)`),
+    // Manual não tem ID de catálogo nenhum; Steam (sem igdb_id) precisa do ID da Steam.
+    // Escrito sem citar 'steam': o valor novo do enum não pode ser usado na mesma transação da migration.
+    check('games_manual_has_no_ids', sql`(${t.source} = 'manual') = (${t.igdbId} is null and ${t.steamAppId} is null)`),
+    uniqueIndex('games_steam_app_id_unique').on(t.steamAppId).where(sql`igdb_id is null`),
+  ],
 );
 
 export const recommendations = pgTable(

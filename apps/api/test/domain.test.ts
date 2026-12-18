@@ -22,18 +22,27 @@ import {
 } from '../src/domain/recommendations.ts';
 import { createComment, deleteComment, editComment, listComments } from '../src/domain/comments.ts';
 import type { DomainDeps } from '../src/domain/context.ts';
-import { createTestDb, createUser, expectCode, makeDeps, type FakeCatalog, type FakeStorage } from './helpers.ts';
+import {
+  createTestDb,
+  createUser,
+  expectCode,
+  makeDeps,
+  type FakeCatalog,
+  type FakeSteamStore,
+  type FakeStorage,
+} from './helpers.ts';
 
 let db: Database;
 let close: () => Promise<void>;
 let deps: DomainDeps;
 let catalog: FakeCatalog;
+let steam: FakeSteamStore;
 let storage: FakeStorage;
 const uploadUrl = (key: string) => `https://cdn.test/${key}`;
 
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
-  ({ deps, catalog, storage } = makeDeps(db));
+  ({ deps, catalog, steam, storage } = makeDeps(db));
 });
 
 afterAll(async () => {
@@ -47,6 +56,11 @@ const catalogGame = (title: string, extra: { steamAppId?: number } = {}) => {
   return { kind: 'catalog' as const, igdbId: igdbSeq };
 };
 const manualGame = (title: string) => ({ kind: 'manual' as const, title });
+let steamSeq = 500_000;
+const steamGame = (title: string, steamAppId = ++steamSeq) => {
+  steam.add(steamAppId, title);
+  return { kind: 'steam' as const, steamAppId };
+};
 
 async function setupPanel(title = 'Meu desafio') {
   const owner = await createUser(db);
@@ -217,6 +231,98 @@ describe('criar recomendação', () => {
     const friend = await join();
     await updatePanel(deps, owner, panel.id, { status: 'finished' });
     await expectCode(createRecommendation(deps, friend, panel.id, { game: manualGame('X') }), 'PHASE_LOCKED');
+  });
+});
+
+describe('jogos da loja da Steam', () => {
+  it('entram com a capa vertical da Steam e são uma linha só entre painéis', async () => {
+    const ref = steamGame('Hollow Knight: Silksong');
+    const a = await setupPanel();
+    const b = await setupPanel();
+    const recA = await createRecommendation(deps, await a.join(), a.panel.id, { game: ref });
+    const recB = await createRecommendation(deps, await b.join(), b.panel.id, { game: ref });
+    expect(recA.gameId).toBe(recB.gameId);
+    expect(recA.coverSource).toBe('steam');
+    expect(recA.coverRef).toBe(String(ref.steamAppId));
+    const [row] = await db.select().from(games).where(eq(games.id, recA.gameId));
+    expect(row).toMatchObject({ source: 'steam', igdbId: null, steamAppId: ref.steamAppId, title: 'Hollow Knight: Silksong' });
+  });
+
+  it('o mesmo jogo da Steam não entra duas vezes no painel', async () => {
+    const { panel, join } = await setupPanel();
+    const ref = steamGame('Balatro');
+    await createRecommendation(deps, await join(), panel.id, { game: ref });
+    await expectCode(createRecommendation(deps, await join(), panel.id, { game: ref }), 'DUPLICATE_GAME');
+  });
+
+  it('Steam e IGDB colidem pelo ID da Steam, nos dois sentidos', async () => {
+    const one = await setupPanel();
+    await createRecommendation(deps, await one.join(), one.panel.id, { game: steamGame('Hades', 1145360) });
+    await expectCode(
+      createRecommendation(deps, await one.join(), one.panel.id, { game: catalogGame('Hades: Edição IGDB', { steamAppId: 1145360 }) }),
+      'DUPLICATE_GAME',
+    );
+
+    const two = await setupPanel();
+    await createRecommendation(deps, await two.join(), two.panel.id, { game: catalogGame('Celeste', { steamAppId: 504230 }) });
+    await expectCode(
+      createRecommendation(deps, await two.join(), two.panel.id, { game: steamGame('Celeste (Steam)', 504230) }),
+      'DUPLICATE_GAME',
+    );
+  });
+
+  it('IGDB sem ID da Steam colide pelo título; com ID diferente, convive', async () => {
+    const one = await setupPanel();
+    await createRecommendation(deps, await one.join(), one.panel.id, { game: catalogGame('Tunic') });
+    await expectCode(createRecommendation(deps, await one.join(), one.panel.id, { game: steamGame('TUNIC') }), 'DUPLICATE_GAME');
+
+    const two = await setupPanel();
+    await createRecommendation(deps, await two.join(), two.panel.id, { game: catalogGame('Resident Evil 4', { steamAppId: 254700 }) });
+    await createRecommendation(deps, await two.join(), two.panel.id, { game: steamGame('Resident Evil 4', 2050650) });
+  });
+
+  it('Steam e manual colidem pelo título', async () => {
+    const { panel, join } = await setupPanel();
+    await createRecommendation(deps, await join(), panel.id, { game: steamGame('Dave the Diver') });
+    await expectCode(createRecommendation(deps, await join(), panel.id, { game: manualGame('dave the diver') }), 'DUPLICATE_GAME');
+  });
+
+  it('só aceita o que a Steam confirma como jogo', async () => {
+    const { panel, join } = await setupPanel();
+    const friend = await join();
+    const soundtrack = steamGame('Silksong - Official Soundtrack');
+    steam.notGames.add(soundtrack.steamAppId);
+    await expectCode(createRecommendation(deps, friend, panel.id, { game: soundtrack }), 'GAME_NOT_FOUND');
+    await expectCode(createRecommendation(deps, friend, panel.id, { game: { kind: 'steam', steamAppId: 1 } }), 'GAME_NOT_FOUND');
+  });
+
+  it('a capa externa precisa ser da Steam do próprio jogo', async () => {
+    const { panel, join } = await setupPanel();
+    const friend = await join();
+    const ref = steamGame('Hollow Knight', 367520);
+    await expectCode(
+      createRecommendation(deps, friend, panel.id, { game: ref, cover: { source: 'igdb', ref: 'co1rgi' } }),
+      'INVALID_COVER',
+    );
+    await expectCode(
+      createRecommendation(deps, friend, panel.id, { game: ref, cover: { source: 'steam', ref: '1' } }),
+      'INVALID_COVER',
+    );
+  });
+
+  it('sem IGDB configurado, um jogo do IGDB é recusado com aviso claro', async () => {
+    const { panel, join } = await setupPanel();
+    const noIgdb: DomainDeps = { ...deps, catalog: null };
+    await expectCode(createRecommendation(noIgdb, await join(), panel.id, { game: catalogGame('Outer Wilds') }), 'UPSTREAM_UNAVAILABLE');
+  });
+
+  it('trocar um jogo da Steam por outro mantém a linha compartilhada', async () => {
+    const { panel, join } = await setupPanel();
+    const friend = await join();
+    const rec = await createRecommendation(deps, friend, panel.id, { game: steamGame('Cuphead') });
+    await updateRecommendation(deps, friend, rec.id, { game: manualGame('Um jogo de game jam') });
+    const [still] = await db.select({ id: games.id }).from(games).where(eq(games.id, rec.gameId));
+    expect(still?.id).toBe(rec.gameId);
   });
 });
 

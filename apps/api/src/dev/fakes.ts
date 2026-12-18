@@ -1,6 +1,6 @@
 // Substitutos usados só pelo dev-server quando faltam as chaves externas.
 // Nunca são usados em produção (src/vercel.ts não importa este arquivo).
-import type { CatalogGame, GameCatalog, ImageModerator, Logger, ObjectStorage } from '../ports.ts';
+import type { GameCatalog, IgdbGame, ImageModerator, Logger, ObjectStorage } from '../ports.ts';
 
 const fixtures: [number, string, number][] = [
   [1, 'Outer Wilds', 2019],
@@ -27,7 +27,8 @@ const fixtures: [number, string, number][] = [
 
 /** Catálogo de exemplo, sem capas (o card gerado aparece no lugar). */
 export class FixtureCatalog implements GameCatalog {
-  private readonly games: CatalogGame[] = fixtures.map(([igdbId, title, releaseYear]) => ({
+  private readonly games: IgdbGame[] = fixtures.map(([igdbId, title, releaseYear]) => ({
+    source: 'igdb' as const,
     igdbId,
     title,
     releaseYear,

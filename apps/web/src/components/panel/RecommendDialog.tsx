@@ -1,7 +1,16 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import Cropper from 'react-easy-crop';
-import { igdbCoverUrl, type GameRefInput } from '@12for12/shared';
+import type { GameRefInput } from '@12for12/shared';
 import { errorMessage } from '../../lib/api.ts';
+import {
+  catalogKey,
+  catalogRef,
+  catalogThumb,
+  hasCatalogCovers,
+  lookupForCatalog,
+  lookupForRec,
+  type CoverLookup,
+} from '../../lib/games.ts';
 import { checkSourceFile, cropToFile, type PixelArea } from '../../lib/crop.ts';
 import {
   useCoverOptions,
@@ -66,7 +75,7 @@ function GamePicker({ onPick }: { onPick: (chosen: Chosen) => void }) {
         }}
       >
         <p className="text-muted">
-          Use quando o jogo não existe no catálogo, como um indie pequeno ou um jogo de game jam.
+          Use quando o jogo não aparece na busca, como um exclusivo de console ou um jogo de game jam.
         </p>
         <Field label="Nome do jogo" value={manualTitle} onChange={(e) => setManualTitle(e.target.value)} maxLength={120} autoFocus required />
         <div className="flex justify-between gap-2">
@@ -107,17 +116,14 @@ function GamePicker({ onPick }: { onPick: (chosen: Chosen) => void }) {
         {search.data && search.data.length > 0 && (
           <ul className={cx('flex flex-col gap-1', search.isFetching && 'opacity-60')}>
             {search.data.map((game) => (
-              <li key={game.igdbId}>
+              <li key={catalogKey(game)}>
                 <button
                   type="button"
                   onClick={() => onPick({ kind: 'catalog', game })}
                   className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-surface-2"
                 >
                   <span className="w-10 shrink-0 overflow-hidden rounded">
-                    <CoverArt
-                      title={game.title}
-                      url={game.coverImageId ? igdbCoverUrl(game.coverImageId, 'cover_small_2x') : null}
-                    />
+                    <CoverArt title={game.title} url={catalogThumb(game)} />
                   </span>
                   <span className="min-w-0">
                     <span className="block truncate font-medium">{game.title}</span>
@@ -236,14 +242,15 @@ export function CoverPicker({
   currentUrl,
   onCroppingChange,
 }: {
-  game: { igdbId?: number; title: string };
+  game: CoverLookup;
   value: CoverChoice;
   onChange: (value: CoverChoice) => void;
   /** Capa atual, ao trocar a capa de uma recomendação existente. */
   currentUrl?: string | null;
   onCroppingChange?: (cropping: boolean) => void;
 }) {
-  const options = useCoverOptions(game.igdbId !== undefined ? { igdbId: game.igdbId } : { title: game.title });
+  const options = useCoverOptions(game);
+  const fromCatalog = hasCatalogCovers(game);
   const [cropping, setCroppingFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -268,7 +275,7 @@ export function CoverPicker({
 
   const list = options.data?.options ?? [];
   const isSelected = (o: CoverOption) => value.kind === 'external' && value.cover.source === o.source && value.cover.ref === o.ref;
-  const defaultLabel = currentUrl !== undefined ? 'Manter a atual' : game.igdbId !== undefined ? 'Automática' : 'Sem capa';
+  const defaultLabel = currentUrl !== undefined ? 'Manter a atual' : fromCatalog ? 'Automática' : 'Sem capa';
 
   return (
     <div className="flex flex-col gap-3">
@@ -276,7 +283,7 @@ export function CoverPicker({
         <CoverTile selected={value.kind === 'default'} onSelect={() => onChange({ kind: 'default' })} label={defaultLabel}>
           {currentUrl !== undefined ? (
             <CoverArt title={game.title} url={currentUrl} />
-          ) : list[0] && game.igdbId !== undefined ? (
+          ) : list[0] && fromCatalog ? (
             <CoverArt title={game.title} url={list[0].url} />
           ) : (
             <span className="block aspect-[2/3]">
@@ -340,7 +347,7 @@ export type RecommendMode =
   | { kind: 'change-cover'; rec: Rec };
 
 const gameRef = (chosen: Chosen): GameRefInput =>
-  chosen.kind === 'catalog' ? { kind: 'catalog', igdbId: chosen.game.igdbId } : { kind: 'manual', title: chosen.title };
+  chosen.kind === 'catalog' ? catalogRef(chosen.game) : { kind: 'manual', title: chosen.title };
 
 export function RecommendDialog({ mode, onClose }: { mode: RecommendMode; onClose: () => void }) {
   const [chosen, setChosen] = useState<Chosen | null>(null);
@@ -351,15 +358,13 @@ export function RecommendDialog({ mode, onClose }: { mode: RecommendMode; onClos
   const mutation = mode.kind === 'create' ? create : update;
 
   const coverOnly = mode.kind === 'change-cover';
-  const gameForCovers =
+  const gameForCovers: CoverLookup | null =
     chosen?.kind === 'catalog'
-      ? { igdbId: chosen.game.igdbId, title: chosen.game.title }
+      ? lookupForCatalog(chosen.game)
       : chosen?.kind === 'manual'
         ? { title: chosen.title }
         : coverOnly
-          ? mode.rec.game.igdbId !== null
-            ? { igdbId: mode.rec.game.igdbId, title: mode.rec.game.title }
-            : { title: mode.rec.game.title }
+          ? lookupForRec(mode.rec.game)
           : null;
 
   const title = mode.kind === 'create' ? 'Recomendar um jogo' : coverOnly ? 'Trocar a capa' : 'Trocar o jogo';

@@ -5,7 +5,7 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { AppError, type ErrorCode } from '@12for12/shared';
 import { schema, user, type Database } from '@12for12/db';
 import type { DomainDeps } from '../src/domain/context.ts';
-import type { CatalogGame, GameCatalog, ImageModerator, Logger, ObjectStorage } from '../src/ports.ts';
+import type { GameCatalog, IgdbGame, ImageModerator, Logger, ObjectStorage, SteamGame, SteamStore } from '../src/ports.ts';
 
 const migrationsFolder = fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url));
 
@@ -17,10 +17,11 @@ export async function createTestDb(): Promise<{ db: Database; close: () => Promi
 }
 
 export class FakeCatalog implements GameCatalog {
-  readonly games = new Map<number, CatalogGame>();
+  readonly games = new Map<number, IgdbGame>();
 
-  add(game: Partial<CatalogGame> & Pick<CatalogGame, 'igdbId' | 'title'>): CatalogGame {
-    const full: CatalogGame = {
+  add(game: Partial<Omit<IgdbGame, 'source'>> & Pick<IgdbGame, 'igdbId' | 'title'>): IgdbGame {
+    const full: IgdbGame = {
+      source: 'igdb',
       coverImageId: `co${game.igdbId}`,
       steamAppId: null,
       platformIds: [6],
@@ -37,6 +38,26 @@ export class FakeCatalog implements GameCatalog {
 
   async getById(igdbId: number) {
     return this.games.get(igdbId) ?? null;
+  }
+}
+
+/** Loja da Steam em memória. Só os jogos marcados como jogo aparecem em getByAppId. */
+export class FakeSteamStore implements SteamStore {
+  readonly games = new Map<number, SteamGame>();
+  readonly notGames = new Set<number>();
+
+  add(steamAppId: number, title: string, releaseYear: number | null = 2021): SteamGame {
+    const game: SteamGame = { source: 'steam', igdbId: null, title, coverImageId: null, steamAppId, platformIds: [], releaseYear };
+    this.games.set(steamAppId, game);
+    return game;
+  }
+
+  async search(query: string) {
+    return [...this.games.values()].filter((g) => g.title.toLowerCase().includes(query.toLowerCase()));
+  }
+
+  async getByAppId(appId: number) {
+    return this.notGames.has(appId) ? null : (this.games.get(appId) ?? null);
   }
 }
 
@@ -72,9 +93,10 @@ export const silentLogger: Logger = { info() {}, warn() {}, error() {} };
 
 export function makeDeps(db: Database) {
   const catalog = new FakeCatalog();
+  const steam = new FakeSteamStore();
   const storage = new FakeStorage();
-  const deps: DomainDeps = { db, catalog, storage, log: silentLogger };
-  return { deps, catalog, storage };
+  const deps: DomainDeps = { db, catalog, steam, storage, log: silentLogger };
+  return { deps, catalog, steam, storage };
 }
 
 let userSeq = 0;

@@ -44,11 +44,12 @@ export type Member = Awaited<ReturnType<typeof fetchMembers>>[number];
 export const searchGames = (q: string) => unwrap(client.api.games.search.$get({ query: { q } }));
 export type CatalogGame = Awaited<ReturnType<typeof searchGames>>[number];
 
-export const fetchCoverOptions = (input: { igdbId?: number; title?: string }) =>
+export const fetchCoverOptions = (input: { igdbId?: number; steamAppId?: number; title?: string }) =>
   unwrap(
     client.api.games.covers.$get({
       query: {
         ...(input.igdbId !== undefined ? { igdbId: input.igdbId } : {}),
+        ...(input.steamAppId !== undefined ? { steamAppId: input.steamAppId } : {}),
         ...(input.title !== undefined ? { title: input.title } : {}),
       },
     }),
@@ -98,8 +99,14 @@ export function useGameSearch(q: string) {
   });
 }
 
-export function useCoverOptions(input: { igdbId?: number; title?: string } | null) {
-  const key = input ? (input.igdbId !== undefined ? `igdb:${input.igdbId}` : `title:${input.title}`) : 'none';
+export function useCoverOptions(input: { igdbId?: number; steamAppId?: number; title?: string } | null) {
+  const key = !input
+    ? 'none'
+    : input.igdbId !== undefined
+      ? `igdb:${input.igdbId}`
+      : input.steamAppId !== undefined
+        ? `steam:${input.steamAppId}`
+        : `title:${input.title}`;
   return useQuery({
     queryKey: qk.covers(key),
     queryFn: () => fetchCoverOptions(input!),

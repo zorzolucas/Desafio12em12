@@ -8,18 +8,10 @@ import { ConsoleMailer, ResendMailer } from './integrations/mailer.ts';
 import { OpenAiImageModerator, unavailableModerator } from './integrations/moderation.ts';
 import { VercelBlobStorage } from './integrations/blob.ts';
 import { R2Storage } from './integrations/r2.ts';
+import { SteamStoreClient } from './integrations/steam.ts';
 import { SteamGridDbCovers } from './integrations/steamgriddb.ts';
 import { consoleLogger, type GameCatalog, type Logger, type ObjectStorage } from './ports.ts';
 import { loadOrCreateSecret } from './secrets.ts';
-
-const unavailableCatalog: GameCatalog = {
-  async search() {
-    throw new AppError('UPSTREAM_UNAVAILABLE', 'Catálogo de jogos não configurado');
-  },
-  async getById() {
-    throw new AppError('UPSTREAM_UNAVAILABLE', 'Catálogo de jogos não configurado');
-  },
-};
 
 const disabledStorage: ObjectStorage = {
   async put() {
@@ -57,7 +49,8 @@ export function createProductionServices(config: AppConfig): AppServices {
     makeCatalog: (db) =>
       config.TWITCH_CLIENT_ID && config.TWITCH_CLIENT_SECRET
         ? new IgdbCatalog({ clientId: config.TWITCH_CLIENT_ID, clientSecret: config.TWITCH_CLIENT_SECRET, db, log })
-        : unavailableCatalog,
+        : null,
+    steamStore: new SteamStoreClient({ log }),
     alternativeCovers: config.STEAMGRIDDB_API_KEY ? new SteamGridDbCovers({ apiKey: config.STEAMGRIDDB_API_KEY, log }) : null,
     storage,
     moderator: config.OPENAI_API_KEY

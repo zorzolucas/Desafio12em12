@@ -47,7 +47,17 @@ import {
 } from './domain/recommendations.ts';
 import { processCover } from './integrations/image.ts';
 import { fallbackIndexHtml, injectMeta, panelOgMeta } from './og.ts';
-import type { AlternativeCovers, CoverOption, GameCatalog, ImageModerator, Logger, Mailer, ObjectStorage } from './ports.ts';
+import type {
+  AlternativeCovers,
+  CatalogGame,
+  CoverOption,
+  GameCatalog,
+  ImageModerator,
+  Logger,
+  Mailer,
+  ObjectStorage,
+  SteamStore,
+} from './ports.ts';
 
 export type AppServices = {
   config: Pick<AppConfig, 'APP_URL' | 'RATE_LIMIT_ENABLED'>;
@@ -61,7 +71,10 @@ export type AppServices = {
   emailEnabled: boolean;
   /** Conexão nova a cada requisição (serverless). */
   openDb: () => DbHandle;
-  makeCatalog: (db: Database) => GameCatalog;
+  /** IGDB; null sem as chaves da Twitch (aí a busca usa a loja da Steam). */
+  makeCatalog: (db: Database) => GameCatalog | null;
+  /** Loja da Steam, sem chave. */
+  steamStore: SteamStore;
   alternativeCovers: AlternativeCovers | null;
   storage: ObjectStorage;
   moderator: ImageModerator;
@@ -85,9 +98,13 @@ const inviteCodeParam = z.string().regex(/^[A-Za-z0-9_-]{6,32}$/);
 const coversQuery = z
   .object({
     igdbId: z.coerce.number().int().positive().optional(),
+    steamAppId: z.coerce.number().int().positive().optional(),
     title: z.string().trim().min(1).max(120).optional(),
   })
-  .refine((q) => q.igdbId !== undefined || q.title !== undefined, 'Informe igdbId ou title');
+  .refine(
+    (q) => q.igdbId !== undefined || q.steamAppId !== undefined || q.title !== undefined,
+    'Informe igdbId, steamAppId ou title',
+  );
 
 function idParam(c: Context, name: string): string {
   const parsed = uuidParam.safeParse(c.req.param(name));
@@ -127,7 +144,13 @@ export function createApp(s: AppServices) {
   // Banco, dependências e Better Auth por requisição.
   const withDb = async (c: Context<Env>, next: () => Promise<void>) => {
     const handle = s.openDb();
-    const deps: DomainDeps = { db: handle.db, catalog: s.makeCatalog(handle.db), storage: s.storage, log: s.log };
+    const deps: DomainDeps = {
+      db: handle.db,
+      catalog: s.makeCatalog(handle.db),
+      steam: s.steamStore,
+      storage: s.storage,
+      log: s.log,
+    };
     c.set('db', handle.db);
     c.set('deps', deps);
     c.set(
@@ -198,7 +221,10 @@ export function createApp(s: AppServices) {
     })
     .get('/games/search', query(gameSearchQuery), async (c) => {
       requireVerified(c.var.actor);
-      const results = await c.var.deps.catalog.search(c.req.valid('query').q);
+      const q = c.req.valid('query').q;
+      // IGDB quando configurado (cobre console e já traz o ID da Steam); senão, a loja da Steam.
+      const { catalog, steam } = c.var.deps;
+      const results: CatalogGame[] = catalog ? await catalog.search(q) : await steam.search(q);
       c.header('Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=3600');
       return c.json(results);
     })
@@ -209,6 +235,7 @@ export function createApp(s: AppServices) {
       let title = q.title ?? null;
       let steamAppId: number | null = null;
       if (q.igdbId !== undefined) {
+        if (!c.var.deps.catalog) throw new AppError('UPSTREAM_UNAVAILABLE', 'Catálogo de jogos não configurado');
         const game = await c.var.deps.catalog.getById(q.igdbId);
         if (!game) throw new AppError('GAME_NOT_FOUND', 'Jogo não encontrado no catálogo');
         title = game.title;
@@ -219,6 +246,10 @@ export function createApp(s: AppServices) {
         if (game.steamAppId) {
           options.push({ source: 'steam', ref: String(game.steamAppId), url: steamCoverUrl(game.steamAppId) });
         }
+      } else if (q.steamAppId !== undefined) {
+        // Jogo da loja da Steam: a capa sai direto da CDN, sem consultar nada.
+        steamAppId = q.steamAppId;
+        options.push({ source: 'steam', ref: String(q.steamAppId), url: steamCoverUrl(q.steamAppId) });
       }
       if (s.alternativeCovers && title) options.push(...(await s.alternativeCovers.find({ title, steamAppId })));
       return c.json({ options });

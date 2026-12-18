@@ -10,7 +10,7 @@ A especificação completa (decisões, modelo de dados, matriz de permissões e 
 | --- | --- |
 | `packages/shared` | Pronto: `normalizeTitle`, schemas Zod da API, códigos de erro, URLs de capa |
 | `packages/db` | Pronto: schema Drizzle, migrations (inicial, seed de plataformas, segredos do app) |
-| `apps/api` | Pronto: regras de negócio, rotas Hono, Better Auth, integrações (IGDB, SteamGridDB, Vercel Blob ou R2, OpenAI, Resend) |
+| `apps/api` | Pronto: regras de negócio, rotas Hono, Better Auth, integrações (IGDB, loja da Steam, SteamGridDB, Vercel Blob ou R2, OpenAI, Resend) |
 | `apps/web` | Pronto: SPA React + Vite com conta, painéis, recomendação com upload e recorte, progresso, conversa e reordenação |
 
 ## Estrutura
@@ -18,7 +18,7 @@ A especificação completa (decisões, modelo de dados, matriz de permissões e 
 ```text
 apps/api            API Hono (src/vercel.ts é a entrada da função na Vercel)
   src/domain        regras de negócio, sem dependência de HTTP
-  src/integrations  IGDB, SteamGridDB, Vercel Blob, R2, moderação, e-mail, sharp
+  src/integrations  IGDB, loja da Steam, SteamGridDB, Vercel Blob, R2, moderação, e-mail, sharp
   src/dev           substitutos locais usados só pelo dev-server
   test/             testes de domínio e ponta a ponta com PGlite
 apps/web            SPA React + Vite
@@ -81,7 +81,7 @@ Como o front e a API estão no mesmo domínio, não há rewrites entre projetos 
 | `APP_URL` | Opcional. Sem ela, usa o domínio de produção do projeto (`VERCEL_PROJECT_PRODUCTION_URL`). Defina se usar domínio próprio. |
 | `BETTER_AUTH_SECRET` | Opcional. Sem ela, o app gera uma chave na primeira requisição e guarda na tabela `app_secrets`. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Você. Sem elas, **a confirmação de e-mail fica desligada**: contas novas já nascem confirmadas e as antigas valem como confirmadas. O link de nova senha aparece só no log da função. A Resend exige domínio próprio para mandar para qualquer pessoa. |
-| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Você (aplicativo na Twitch, conta com 2FA). Sem elas, a busca de jogos fica desligada e só dá para cadastrar jogo à mão. |
+| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Você (aplicativo na Twitch, conta com 2FA). Sem elas, a busca usa a **loja da Steam**, sem chave: aparecem só jogos que estão na Steam, e exclusivos de console entram à mão. Com elas, o IGDB vira a busca. |
 | `OPENAI_API_KEY` | Você. Sem ela, todo upload de capa é recusado (na dúvida, não publica). |
 | `STEAMGRIDDB_API_KEY` | Você. Opcional: capas alternativas. |
 
@@ -104,6 +104,10 @@ DATABASE_URL=... node packages/db/scripts/migrate.mjs     # aplica (o deploy de 
 
 ## Regras que valem lembrar
 
+- Jogos vêm de três origens: IGDB, loja da Steam ou cadastro à mão. A loja da Steam é consultada sem chave (busca com `category1=998`, só jogos, e `appdetails` para confirmar no servidor que o ID é um jogo). Nunca pedimos a chave da Steam Web API de ninguém: a Valve orienta a não compartilhá-la e ela é usada em golpes de troca.
+- Duplicata no painel: mesma linha de `games` (mesmo ID do IGDB ou da Steam); manual com qualquer um pelo título normalizado; Steam com IGDB pelo ID da Steam, ou pelo título quando o jogo do IGDB não tem ID da Steam.
+- A capa vertical da Steam é `library_600x900_2x.jpg` (600×900). O `library_600x900.jpg` vem em 300×450 e só serve de miniatura. Nem todo jogo tem capa vertical: o front cai no card gerado.
+
 - Toda escrita nas recomendações de um painel trava a linha do painel (`SELECT … FOR UPDATE`). Por isso o driver de produção é o `neon-serverless` (WebSocket), não o HTTP.
 - `author_id` com `ON DELETE SET NULL` implementa a anonimização na exclusão de conta.
 - Arquivos de capa (Blob ou R2) são apagados depois do commit; falha vira log.
@@ -112,6 +116,5 @@ DATABASE_URL=... node packages/db/scripts/migrate.mjs     # aplica (o deploy de 
 ## Conferir no primeiro deploy
 
 - [ ] Campos de `external_games` no IGDB (`external_game_source` x `category`) e IDs de plataforma do seed (Switch 2 e Steam Deck estão sem ID).
-- [ ] URL da capa vertical da Steam (`library_600x900.jpg`) para jogos recentes.
 - [ ] Se a CDN da Vercel cacheia `/api/games/search` mesmo com cookie de sessão; senão, cachear em `app_cache`.
 - [ ] URL pública que o Vercel Blob devolve igual à montada pelo app (se não, aparece um aviso no log).

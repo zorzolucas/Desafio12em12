@@ -5,7 +5,7 @@ import { appSecrets, panels, rateLimit, recommendations, user, type Database } f
 import { createApp } from '../src/app.ts';
 import { loadOrCreateSecret } from '../src/secrets.ts';
 import type { MailMessage, Mailer } from '../src/ports.ts';
-import { createTestDb, FakeCatalog, FakeModerator, FakeStorage, silentLogger } from './helpers.ts';
+import { createTestDb, FakeCatalog, FakeModerator, FakeSteamStore, FakeStorage, silentLogger } from './helpers.ts';
 
 const APP_URL = 'http://localhost:5173';
 
@@ -29,6 +29,7 @@ const mailer = new FakeMailer();
 const storage = new FakeStorage();
 const moderator = new FakeModerator();
 const catalog = new FakeCatalog();
+const steamStore = new FakeSteamStore();
 
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
@@ -38,6 +39,7 @@ beforeAll(async () => {
     emailEnabled: true,
     openDb: () => ({ db, close: async () => {} }),
     makeCatalog: () => catalog,
+    steamStore,
     alternativeCovers: null,
     storage,
     moderator,
@@ -133,6 +135,57 @@ describe('API', () => {
     expect((await res.json()).code).toBe('EMAIL_NOT_VERIFIED');
   });
 
+  it('sem IGDB, a busca e as capas vêm da loja da Steam', async () => {
+    steamStore.add(1030300, 'Hollow Knight: Silksong', 2025);
+    const steamOnly = createApp({
+      config: { APP_URL, RATE_LIMIT_ENABLED: false },
+      authSecret: async () => 'test-secret-test-secret-test-secret-00',
+      emailEnabled: true,
+      openDb: () => ({ db, close: async () => {} }),
+      makeCatalog: () => null,
+      steamStore,
+      alternativeCovers: null,
+      storage,
+      moderator,
+      mailer,
+      log: silentLogger,
+      loadIndexHtml: async () => '<!doctype html><html><head></head><body></body></html>',
+    });
+    const owner = await signUp();
+    const friend = await signUp();
+    const asOwner = client(() => steamOnly);
+    const asFriend = client(() => steamOnly);
+    for (const [c, u] of [[asOwner, owner], [asFriend, friend]] as const) {
+      expect((await c.call('POST', '/api/auth/sign-in/email', { email: u.email, password: 'senha-forte-123' })).status).toBe(200);
+    }
+
+    const search = await asFriend.call('GET', '/api/games/search?q=silksong');
+    expect(search.status).toBe(200);
+    expect(await search.json()).toEqual([
+      expect.objectContaining({ source: 'steam', igdbId: null, steamAppId: 1030300, title: 'Hollow Knight: Silksong' }),
+    ]);
+
+    const covers = await (await asFriend.call('GET', '/api/games/covers?steamAppId=1030300&title=Silksong')).json();
+    expect(covers.options).toEqual([
+      {
+        source: 'steam',
+        ref: '1030300',
+        url: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1030300/library_600x900_2x.jpg',
+      },
+    ]);
+    expect((await asFriend.call('GET', '/api/games/covers?igdbId=1')).status).toBe(502);
+
+    const panel = await (await asOwner.call('POST', '/api/panels', { title: 'Só Steam' })).json();
+    await asFriend.call('GET', `/api/p/${panel.inviteCode}`);
+    const rec = await asFriend.call('POST', `/api/panels/${panel.id}/recommendations`, {
+      game: { kind: 'steam', steamAppId: 1030300 },
+    });
+    expect(rec.status).toBe(201);
+    const view = await (await asOwner.call('GET', `/api/panels/${panel.id}`)).json();
+    expect(view.recommendations[0].game).toMatchObject({ source: 'steam', steamAppId: 1030300, releaseYear: 2025 });
+    expect(view.recommendations[0].cover.url).toContain('/1030300/library_600x900_2x.jpg');
+  });
+
   it('sem envio de e-mail, a conta já nasce confirmada e as antigas valem como confirmadas', async () => {
     const pending = await signUp({ verify: false });
     const sentBefore = mailer.sent.length;
@@ -142,6 +195,7 @@ describe('API', () => {
       emailEnabled: false,
       openDb: () => ({ db, close: async () => {} }),
       makeCatalog: () => catalog,
+      steamStore,
       alternativeCovers: null,
       storage,
       moderator,
@@ -263,6 +317,7 @@ describe('API', () => {
       emailEnabled: true,
       openDb: () => ({ db, close: async () => {} }),
       makeCatalog: () => catalog,
+      steamStore,
       alternativeCovers: null,
       storage,
       moderator,

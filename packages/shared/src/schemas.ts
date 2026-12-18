@@ -40,7 +40,10 @@ export const reorderInput = z.object({
 });
 
 export const gameRefInput = z.discriminatedUnion('kind', [
+  /** Jogo do IGDB. */
   z.object({ kind: z.literal('catalog'), igdbId: z.int().positive() }),
+  /** Jogo da loja da Steam (busca sem chave, usada quando o IGDB não está configurado). */
+  z.object({ kind: z.literal('steam'), steamAppId: z.int().positive() }),
   z.object({ kind: z.literal('manual'), title: z.string().trim().min(1).max(120) }),
 ]);
 export type GameRefInput = z.infer<typeof gameRefInput>;

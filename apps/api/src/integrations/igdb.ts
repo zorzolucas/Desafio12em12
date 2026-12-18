@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { AppError } from '@12for12/shared';
 import { appCache, type Database } from '@12for12/db';
-import type { CatalogGame, GameCatalog, Logger } from '../ports.ts';
+import type { GameCatalog, IgdbGame as CatalogGameIgdb, Logger } from '../ports.ts';
 
 const TOKEN_KEY = 'twitch_app_token';
 const STEAM_SOURCE = 1; // Steam em external_games (external_game_source / category)
@@ -19,10 +19,11 @@ type IgdbGame = {
   external_games?: { uid?: string; external_game_source?: number; category?: number }[];
 };
 
-export function toCatalogGame(g: IgdbGame): CatalogGame {
+export function toCatalogGame(g: IgdbGame): CatalogGameIgdb {
   const steam = g.external_games?.find((e) => (e.external_game_source ?? e.category) === STEAM_SOURCE);
   const steamAppId = steam?.uid && /^\d+$/.test(steam.uid) ? Number(steam.uid) : null;
   return {
+    source: 'igdb',
     igdbId: g.id,
     title: g.name,
     coverImageId: g.cover?.image_id ?? null,
@@ -99,12 +100,12 @@ export class IgdbCatalog implements GameCatalog {
     return (await res.json()) as IgdbGame[];
   }
 
-  async search(query: string): Promise<CatalogGame[]> {
+  async search(query: string): Promise<CatalogGameIgdb[]> {
     const rows = await this.query(`search "${escapeApicalypse(query)}"; fields ${FIELDS}; limit 12;`);
     return rows.map(toCatalogGame);
   }
 
-  async getById(igdbId: number): Promise<CatalogGame | null> {
+  async getById(igdbId: number): Promise<CatalogGameIgdb | null> {
     if (!Number.isInteger(igdbId) || igdbId <= 0) return null;
     const rows = await this.query(`fields ${FIELDS}; where id = ${igdbId}; limit 1;`);
     return rows[0] ? toCatalogGame(rows[0]) : null;

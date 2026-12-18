@@ -83,7 +83,7 @@ export async function createRecommendation(
   input: CreateRecommendationInput,
 ): Promise<Recommendation> {
   const user = requireVerified(actor);
-  const catalogGame = await fetchCatalogGame(deps.catalog, input.game);
+  const catalogGame = await fetchCatalogGame(deps, input.game);
 
   try {
     return await deps.db.transaction(async (tx) => {
@@ -130,7 +130,7 @@ export async function updateRecommendation(
   input: UpdateRecommendationInput,
 ): Promise<Recommendation> {
   const user = requireVerified(actor);
-  const catalogGame = input.game ? await fetchCatalogGame(deps.catalog, input.game) : null;
+  const catalogGame = input.game ? await fetchCatalogGame(deps, input.game) : null;
 
   let staleKeys: string[] = [];
   let updated: Recommendation;

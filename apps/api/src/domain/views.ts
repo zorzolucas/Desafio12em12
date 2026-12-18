@@ -11,7 +11,7 @@ export type RecommendationView = {
   author: { id: string; handle: string } | null;
   game: {
     id: string;
-    source: 'igdb' | 'manual';
+    source: 'igdb' | 'steam' | 'manual';
     title: string;
     igdbId: number | null;
     steamAppId: number | null;
